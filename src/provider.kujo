@@ -1,11 +1,91 @@
-func get(o,k,f) { if type(o)=="dict" && has_key(o,k) { return o[k] }; return f }
-func provider_impl(config) { if type(config)!="dict" { config:={} }; return {"name":"deepinfra","base_url":get(config,"base_url","https://api.deepinfra.com/v1/openai"),"default_model":get(config,"model",""),"api_key_env":"DEEPINFRA_TOKEN","capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver()} }
-func describe(p) { return {"id":"deepinfra-compatible","protocol":"deepinfra-openai-compatible","auth":{"mode":"bearer","allow_anonymous":false},"capabilities":p["capabilities"]} }
-func validate(p) { if type(p)!="dict" || get(p,"base_url","")=="" { return {"ok":false,"errors":[{"field":"base_url","message":"DeepInfra provider requires a base URL."}]}}; return {"ok":true,"errors":[]} }
-func encode_chat(ctx) { o:=ctx["resolved_options"]; msgs:=[]; for m in ctx["messages"] { msgs=push(msgs,{"role":get(m,"role","user"),"content":get(m,"content","")}) }; body:={"model":get(o,"model",get(ctx["provider"],"default_model","")),"messages":msgs,"stream":get(o,"stream",false)}; for k in ["tools","tool_choice","response_format","temperature","top_p","max_tokens","reasoning","provider"] { if has_key(o,k) { body[k]:=o[k] } }; return {"url":ctx["provider"]["base_url"]+"/chat/completions","method":"POST","headers":{"Authorization":"Bearer "+ctx["credential"],"Content-Type":"application/json"},"protected_headers":["Authorization","Content-Type"],"body":to_json(body),"stream_mode":get(o,"stream",false)} }
-func decode_chat(ctx) { d:=ctx["data"]; c:={}; if len(get(d,"choices",[]))>0 { c:=d["choices"][0] }; m:=get(c,"message",{}); u:=get(d,"usage",{}); return {"ok":true,"request_id":get(ctx,"request_id",""),"model":get(d,"model",get(ctx,"fallback_model","")),"output_text":get(m,"content",""),"finish_reason":get(c,"finish_reason","stop"),"tool_calls":get(m,"tool_calls",[]),"usage":{"input_tokens":get(u,"prompt_tokens",0),"output_tokens":get(u,"completion_tokens",0),"total_tokens":get(u,"total_tokens",0)},"raw_provider":d} }
-func decode_error(ctx) { d:=ctx["data"]; if type(d)!="dict" || !has_key(d,"error") { return {"ok":false,"matched":false} }; e:=d["error"]; return {"ok":false,"matched":true,"category":"provider","message":get(e,"message","DeepInfra request failed"),"provider_code":get(e,"code","deepinfra_error"),"raw_provider":d} }
-func decode_stream(ctx) { p:=parse_stream(get(ctx,"chunks",[]),get(ctx,"body_text","")); if !p["ok"] { return p }; text:=""; for e in p["events"] { c:={}; if len(get(e,"choices",[]))>0 { c:=e["choices"][0] }; text:=text+get(get(c,"delta",{}),"content","") }; return {"ok":true,"output_text":text,"finish_reason":"stop","usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0},"raw_provider":{"stream_events":p["events"]}} }
-func driver() { return {"contract":"ai-sdk-provider-driver","version":"1.0.0","id":"deepinfra-compatible","describe":describe,"validate":validate,"encode_chat":encode_chat,"decode_chat":decode_chat,"decode_error":decode_error,"decode_stream":decode_stream} }
-export deepinfra_provider:=provider_impl
-export deepinfra_driver:=driver
+from src.deepinfra import deepinfra_endpoint, DEEPINFRA_CHAT_BASE, parse_stream
+from src.ai_sdk import normalize_non_stream_success, normalize_stream_success
+
+func get(value,key,fallback) {
+    if type(value) == "dict" && has_key(value,key) { return value[key] }
+    return fallback
+}
+
+func provider_impl(config) {
+    base := deepinfra_endpoint(get(config,"base_url",DEEPINFRA_CHAT_BASE))
+    return {"name":"deepinfra","base_url":base,"default_model":get(config,"model",""),"api_key_env":"DEEPINFRA_TOKEN","capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver()}
+}
+
+func describe(provider) {
+    return {"id":"deepinfra-compatible","protocol":"deepinfra-openai-compatible","auth":{"mode":"bearer","allow_anonymous":false},"capabilities":provider["capabilities"]}
+}
+
+func validate(provider,endpoint) {
+    if endpoint(get(provider,"base_url","")) == "" {
+        return {"ok":false,"errors":[{"field":"base_url","message":"DeepInfra base URL must be HTTPS."}]}
+    }
+    return {"ok":true,"errors":[]}
+}
+
+func encode_chat(context) {
+    provider := context["provider"]
+    options := get(context,"options",{})
+    resolved := context["resolved_options"]
+    prepared := get(context,"payload",{})
+    payload := {}
+    for key in keys(prepared) { payload[key] := prepared[key] }
+    if len(keys(payload)) == 0 {
+        payload := {"model":get(resolved,"model",get(provider,"default_model","")),"messages":context["messages"],"stream":get(resolved,"stream",false)}
+    }
+    for key in ["tools","tool_choice","response_format","temperature","top_p","max_tokens","reasoning","provider"] {
+        if has_key(resolved,key) && has_key(payload,key) == 0 { payload[key] := resolved[key] }
+    }
+    for key in ["reasoning_effort","clear_thinking","max_completion_tokens","stream_options","service_tier","fail_fast","models"] {
+        if has_key(options,key) { payload[key] := options[key] }
+        else if has_key(resolved,key) { payload[key] := resolved[key] }
+    }
+    // The newer completion limit supersedes the generic SDK max_tokens field.
+    if has_key(payload,"max_completion_tokens") && has_key(payload,"max_tokens") {
+        adjusted := {}
+        for key in keys(payload) { if key != "max_tokens" { adjusted[key] := payload[key] } }
+        payload = adjusted
+    }
+    headers := {"Authorization":"Bearer "+context["credential"],"Content-Type":"application/json"}
+    return {"url":provider["base_url"]+"/chat/completions","method":"POST","headers":headers,"protected_headers":["Authorization","Content-Type"],"body":to_json(payload),"stream_mode":get(payload,"stream",false)}
+}
+
+func decode_chat(context,normalize,field) {
+    data := context["data"]
+    if type(data) != "dict" || has_key(data,"error") { return {"ok":false} }
+    result := normalize({"provider":{"name":"deepinfra"}},field(context,"status_code",0),data,field(context,"fallback_model",""))
+    result["raw_provider"] := result["raw"]
+    return result
+}
+
+func decode_error(context) {
+    data := context["data"]
+    if type(data) != "dict" || has_key(data,"error") == 0 { return {"ok":false,"matched":false} }
+    error := data["error"]
+    message := get(error,"message",error)
+    if type(message) != "string" { message = "DeepInfra request failed." }
+    return {"ok":false,"matched":true,"category":"provider","message":message,"provider_code":get(error,"code","deepinfra_error"),"raw_provider":data}
+}
+
+func decode_stream(context,parse,normalize,field) {
+    parsed := parse(field(context,"chunks",[]),field(context,"body_text",""))
+    if !parsed["ok"] || len(parsed["events"]) == 0 { return {"ok":false} }
+    for event in parsed["events"] { if has_key(event,"error") { return {"ok":false} } }
+    result := normalize({"provider":{"name":"deepinfra"}},field(context,"status_code",0),parsed["events"],field(context,"fallback_model",""))
+    result["raw_provider"] := result["raw"]
+    return result
+}
+
+func driver() {
+    normalize_chat := normalize_non_stream_success
+    normalize_stream := normalize_stream_success
+    parser := parse_stream
+    endpoint := deepinfra_endpoint
+    validate_provider := validate
+    field := get
+    chat_decoder := decode_chat
+    stream_decoder := decode_stream
+    return {"contract":"ai-sdk-provider-driver","version":"1.0.0","id":"deepinfra-compatible","describe":describe,"validate":func(provider) { return validate_provider(provider,endpoint) },"encode_chat":encode_chat,"decode_error":decode_error,"decode_chat":func(context) { return chat_decoder(context,normalize_chat,field) },"decode_stream":func(context) { return stream_decoder(context,parser,normalize_stream,field) }}
+}
+
+export deepinfra_provider := provider_impl
+export deepinfra_driver := driver

@@ -1,3 +1,45 @@
-test_setup { from src.provider import deepinfra_provider, deepinfra_driver }
+test_setup { from src.provider import deepinfra_provider, deepinfra_driver; from src.ai_sdk import create_client, create_message, chat_completion_stream }
 test "compatible driver preserves DeepInfra options" { p:=deepinfra_provider({"model":"llama-test"}); d:=deepinfra_driver(); e:=d["encode_chat"]({"provider":p,"credential":"secret","messages":[{"role":"user","content":"hi"}],"resolved_options":{"model":"llama-test","reasoning_effort":"high"}}); assert_equal(contains(e["url"],"chat/completions"),1); assert_equal(contains(e["body"],"llama-test"),1) }
 test "driver maps chat response and usage" { r:=deepinfra_driver()["decode_chat"]({"fallback_model":"m","data":{"model":"m","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}}); assert_equal(r["output_text"],"ok"); assert_equal(r["usage"]["total_tokens"],6) }
+
+test "configured gateway and ordinary chat threads retain provider controls" {
+    configured := deepinfra_provider({"base_url":"https://gateway.example/ai/openai/","model":"fixture-model"})
+    assert_equal(configured["base_url"],"https://gateway.example/ai/openai")
+    driver := deepinfra_driver()
+    messages := [{"role":"assistant","content":"","tool_calls":[{"id":"lookup-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","content":"result","tool_call_id":"lookup-1"}]
+    request := driver["encode_chat"]({"provider":configured,"credential":"fixture-key","messages":messages,"payload":{"model":"fixture-model","messages":messages,"stream":true,"max_tokens":32},"resolved_options":{"model":"fixture-model","stream":true},"options":{"max_completion_tokens":64,"reasoning_effort":"high","fail_fast":true}})
+    payload := parse_json(request["body"])
+    assert_equal(payload["messages"][1]["tool_call_id"],"lookup-1")
+    assert_equal(payload["reasoning_effort"],"high")
+    assert_equal(payload["fail_fast"],true)
+    assert_equal(payload["max_completion_tokens"],64)
+    assert_equal(has_key(payload,"max_tokens"),0)
+    assert_true(driver["validate"](configured)["ok"])
+    assert_false(driver["validate"](deepinfra_provider({"base_url":"http://gateway.example"}))["ok"])
+}
+
+test "pinned SDK returns DeepInfra stream tools finish usage and native reasoning" {
+    provider := deepinfra_provider({"model":"fixture-model"})
+    client := create_client(provider,"fixture-key")
+    transport := func(url,options) {
+        assert_equal(url,"https://api.deepinfra.com/v1/openai/chat/completions")
+        assert_equal(options["_headers"]["Authorization"],"Bearer fixture-key")
+        payload := parse_json(options["_body"])
+        assert_equal(payload["stream"],true)
+        assert_equal(payload["reasoning_effort"],"high")
+        assert_equal(payload["max_completion_tokens"],64)
+        assert_equal(has_key(payload,"max_tokens"),0)
+        return Ok({"_status":200,"_stream_chunks":[
+            "data: {\"id\":\"reply\",\"choices\":[{\"delta\":{\"reasoning_content\":\"fixture detail\",\"content\":\"one\",\"tool_calls\":[{\"index\":0,\"id\":\"tool1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]}}]}\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}\r\n\r\n",
+            "data: [DONE]\r\n\r\n"
+        ]})
+    }
+    result := chat_completion_stream(client,[create_message("user","hello")],{"transport":transport,"max_retries":0,"reasoning_effort":"high","max_completion_tokens":64},func(event){return null})
+    assert_true(result["ok"])
+    assert_equal(result["output_text"],"one")
+    assert_equal(result["finish_reason"],"tool_calls")
+    assert_equal(result["tool_calls"][0]["function"]["name"],"lookup")
+    assert_equal(result["usage"]["total_tokens"],7)
+    assert_equal(result["raw"]["stream_events"][0]["choices"][0]["delta"]["reasoning_content"],"fixture detail")
+}

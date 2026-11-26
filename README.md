@@ -1,10 +1,10 @@
 # Kujo DeepInfra Provider
 
-[![Version](https://img.shields.io/badge/version-0.1.1-black)](https://github.com/kujolang/deepinfra/releases/tag/v0.1.1)
+[![Version](https://img.shields.io/badge/version-0.1.1-black)](https://github.com/kujolang/deepinfra/tree/v0.1.1)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 
-DeepInfra OpenAI-compatible chat plus native model inference for Kujo.
+DeepInfra OpenAI-compatible chat plus native model inference for Kujo 1.5.0 or later.
 
 ## Install
 
@@ -39,7 +39,7 @@ print(result["data"]["choices"][0]["message"]["content"])
 
 ## Native API
 
-The native layer preserves compatible chat, tools, reasoning, structured output, model listing, and native `/inference/{model}` responses for non-chat tasks.
+The native layer preserves compatible chat, tools, reasoning, structured output, model listing, and native `/v1/inference/{model}` JSON responses. Pass a model name or `publisher/model` to `client_inference`. The inference route is a sibling of the configured chat base path.
 
 ## AI SDK integration
 
@@ -47,7 +47,7 @@ The native layer preserves compatible chat, tools, reasoning, structured output,
 
 ## Authentication and security
 
-Set `DEEPINFRA_TOKEN`. Remote endpoints require HTTPS; credentials are redacted and never committed to fixtures.
+Set `DEEPINFRA_TOKEN`. Native requests require HTTPS and decline redirects. Native replies scrub the configured bearer value from diagnostics and response fields.
 
 ## Testing and documentation
 
