@@ -8,7 +8,7 @@ func get(value,key,fallback) {
 
 func provider_impl(config) {
     base := deepinfra_endpoint(get(config,"base_url",DEEPINFRA_CHAT_BASE))
-    return {"name":"deepinfra","base_url":base,"default_model":get(config,"model",""),"api_key_env":"DEEPINFRA_TOKEN","capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver()}
+    return {"name":"deepinfra","base_url":base,"default_model":get(config,"model",""),"api_key_env":"DEEPINFRA_TOKEN", "package_provider": true,"capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver()}
 }
 
 func describe(provider) {
