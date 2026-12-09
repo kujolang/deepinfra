@@ -48,3 +48,35 @@ test "multiline SSE accepts split CRLF and stops at the completion event" {
     assert_equal(parse_stream([],body)["events"][0]["kind"],"fixture")
     assert_false(parse_stream(["data: incomplete\n\n"],"")["ok"])
 }
+
+test "credential redaction preserves JSON response types" {
+    client := create_client({"api_key":"true","transport":func(url,options) {
+        return Ok({"_status":200,"_body":"{\"ready\":true,\"message\":\"true\"}"})
+    }})
+    reply := client_chat(client,{})
+    assert_true(reply["ok"])
+    assert_true(reply["data"]["ready"])
+    assert_equal(reply["data"]["message"],"[REDACTED]")
+    assert_equal(parse_json(reply["response"]["_body"]),reply["data"])
+}
+
+test "models retain JSON structure and ordinary response formatting" {
+    original := "{ \"ready\": true }"
+    client := create_client({"api_key":"true","transport":func(url,options) {
+        return Ok({"_status":200,"_body":original})
+    }})
+    match client_models(client) {
+        case Ok(response): { assert_equal(response["_body"],original) }
+        case Err(error): { assert_true(false) }
+    }
+}
+
+test "plain-text HTTP errors retain redaction" {
+    client := create_client({"api_key":"fixture-key","transport":func(url,options) {
+        return Ok({"_status":503,"_body":"fixture-key unavailable"})
+    }})
+    reply := client_chat(client,{})
+    assert_false(reply["ok"])
+    assert_equal(reply["status_code"],503)
+    assert_equal(reply["error_body"],"[REDACTED] unavailable")
+}
