@@ -148,8 +148,7 @@ func parse_stream_impl(chunks, body) {
     if type(combined) != "string" { return failed }
     if contains(combined,"\r") > 0 { combined = replace(replace(combined,"\r\n","\n"),"\r","\n") }
     blocks := split(combined,"\n\n")
-    events := range(0,len(blocks))
-    count := 0
+    events := []
     for block in blocks {
         data := ""
         if starts_with(block,"data:") && contains(block,"\n") == 0 {
@@ -166,10 +165,9 @@ func parse_stream_impl(chunks, body) {
         parsed := null
         try { parsed = parse_json(data) } except error { return failed }
         if type(parsed) != "dict" { return failed }
-        events[count] = parsed
-        count = count + 1
+        events = push(events,parsed)
     }
-    return {"ok":true,"events":slice(events,0,count)}
+    return {"ok":true,"events":events}
 }
 
 export create_client := create_client_impl
