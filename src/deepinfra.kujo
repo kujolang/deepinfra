@@ -82,6 +82,7 @@ func request(client, base, path, method, payload) {
     options := {"method":method,"timeout":get(client,"timeout",60.0),"redirects":"none","_headers":headers}
     if type(payload) == "dict" { options["_body"] := to_json(payload) }
     result := transport(base+path,options)
+    if type(result) != "result" { return Err("DeepInfra transport must return a Result.") }
     match result {
         case Err(error): { return Err(redact(to_string(error),key)) }
         case Ok(response): {
@@ -96,7 +97,6 @@ func request(client, base, path, method, payload) {
             }
             return Ok(safe_response)
         }
-        case other: { return Err("DeepInfra transport must return a Result.") }
     }
 }
 

@@ -80,3 +80,12 @@ test "plain-text HTTP errors retain redaction" {
     assert_equal(reply["status_code"],503)
     assert_equal(reply["error_body"],"[REDACTED] unavailable")
 }
+
+test "malformed native transport reply returns a structured failure" {
+    client := create_client({"api_key":"fixture-key","transport":func(url,options) {
+        return {"_status":200,"_body":"{}"}
+    }})
+    result := client_chat(client,{})
+    assert_false(result["ok"])
+    assert_equal(result["message"],"DeepInfra transport must return a Result.")
+}
