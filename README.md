@@ -1,6 +1,6 @@
 # Kujo DeepInfra Provider
 
-[![Version](https://img.shields.io/badge/version-0.1.1-black)](https://github.com/kujolang/deepinfra/tree/v0.1.1)
+[![Version](https://img.shields.io/badge/version-0.2.0-black)](https://github.com/kujolang/deepinfra/releases/tag/v0.2.0)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 
@@ -8,9 +8,11 @@ DeepInfra OpenAI-compatible chat plus native model inference for Kujo 1.6.0 or l
 
 ## Install
 
+Verified offline with Kujo 1.11.0 and Kennel 1.2.1. The package pins AI SDK commit f3126dded28102f40d0ddecd50a559105c66f905. This commit is newer than AI SDK v1.2.0. The offline gate also passed with AI SDK v1.2.0.
+
 ```bash
 kujo run /path/to/kennel/kennel.kujo \
-  -- add github:kujolang/deepinfra@v0.1.1 \
+  -- add github:kujolang/deepinfra@v0.2.0 \
   --alias deepinfra
 kujo run /path/to/kennel/kennel.kujo -- install
 export DEEPINFRA_TOKEN=your-token
